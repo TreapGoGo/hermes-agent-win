@@ -58,6 +58,10 @@ _PROVIDER_ENV_HINTS = (
 from hermes_constants import is_termux as _is_termux
 
 
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
 def _python_install_cmd() -> str:
     return "python -m pip install" if _is_termux() else "uv pip install"
 
@@ -65,9 +69,28 @@ def _python_install_cmd() -> str:
 def _system_package_install_cmd(pkg: str) -> str:
     if _is_termux():
         return f"pkg install {pkg}"
+    if _is_windows():
+        windows_map = {
+            "git": "winget install --id Git.Git",
+            "ripgrep": "winget install --id BurntSushi.ripgrep.MSVC",
+            "ffmpeg": "winget install --id Gyan.FFmpeg",
+            "nodejs": "winget install --id OpenJS.NodeJS.LTS",
+        }
+        return windows_map.get(pkg.lower(), f"winget search {pkg}")
     if sys.platform == "darwin":
         return f"brew install {pkg}"
     return f"sudo apt install {pkg}"
+
+
+def _windows_git_bash_status() -> tuple[bool, str]:
+    """Return whether Git Bash is available and a user-facing detail string."""
+    try:
+        from tools.environments.local import _find_bash
+
+        path = _find_bash()
+        return True, path
+    except Exception as exc:
+        return False, str(exc)
 
 
 def _termux_browser_setup_steps(node_installed: bool) -> list[str]:
@@ -220,6 +243,14 @@ def run_doctor(args):
         ("telegram", "python-telegram-bot"),
         ("discord", "discord.py"),
     ]
+
+    if _is_windows():
+        optional_packages.extend(
+            [
+                ("curses", "windows-curses (arrow-key menus on Windows)"),
+                ("qrcode", "qrcode (terminal QR rendering)"),
+            ]
+        )
     
     for module, name in required_packages:
         try:
@@ -518,12 +549,41 @@ def run_doctor(args):
     # =========================================================================
     print()
     print(color("◆ External Tools", Colors.CYAN, Colors.BOLD))
+
+    if _is_windows():
+        power_shell = shutil.which("pwsh") or shutil.which("powershell")
+        if power_shell:
+            check_ok("PowerShell", f"({os.path.basename(power_shell)})")
+        else:
+            check_warn("PowerShell not found", "(unexpected on Windows)")
+
+        if shutil.which("winget"):
+            check_ok("winget", "(Windows package manager)")
+        else:
+            check_warn("winget not found", "(optional, but recommended for one-command installs)")
     
     # Git
     if shutil.which("git"):
-        check_ok("git")
+        if _is_windows():
+            check_ok("git", "(required for local terminal backend on Windows Preview)")
+        else:
+            check_ok("git")
     else:
-        check_warn("git not found", "(optional)")
+        if _is_windows():
+            check_fail("git not found", "(required for local terminal backend on Windows Preview)")
+            check_info(f"Install Git for Windows: {_system_package_install_cmd('git')}")
+            issues.append("Install Git for Windows")
+        else:
+            check_warn("git not found", "(optional)")
+
+    if _is_windows():
+        has_git_bash, git_bash_detail = _windows_git_bash_status()
+        if has_git_bash:
+            check_ok("Git Bash", f"({git_bash_detail})")
+        else:
+            check_fail("Git Bash not found", "(required for local terminal backend on Windows Preview)")
+            check_info("Install Git for Windows to add bash.exe, or set HERMES_GIT_BASH_PATH explicitly")
+            issues.append("Install Git for Windows (includes Git Bash)")
     
     # ripgrep (optional, for faster file search)
     if shutil.which("rg"):
@@ -531,6 +591,13 @@ def run_doctor(args):
     else:
         check_warn("ripgrep (rg) not found", "(file search uses grep fallback)")
         check_info(f"Install for faster search: {_system_package_install_cmd('ripgrep')}")
+
+    # ffmpeg (optional, useful for audio workflows)
+    if shutil.which("ffmpeg"):
+        check_ok("ffmpeg", "(audio conversion)")
+    else:
+        check_warn("ffmpeg not found", "(optional, recommended for audio workflows)")
+        check_info(f"Install for audio workflows: {_system_package_install_cmd('ffmpeg')}")
     
     # Docker (optional)
     terminal_env = os.getenv("TERMINAL_ENV", "local")
@@ -619,6 +686,9 @@ def run_doctor(args):
             check_info("Termux browser setup:")
             for step in _termux_browser_setup_steps(node_installed=False):
                 check_info(step)
+        elif _is_windows():
+            check_warn("Node.js not found", "(optional, needed for browser tools)")
+            check_info(f"Install Node.js on Windows with: {_system_package_install_cmd('nodejs')}")
         else:
             check_warn("Node.js not found", "(optional, needed for browser tools)")
     

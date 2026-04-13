@@ -63,6 +63,37 @@ class TestWeixinFormatting:
         assert adapter.format_message(None) == ""
 
 
+class TestWeixinQrRendering:
+    def test_render_terminal_qr_returns_true_on_success(self, capsys):
+        class _FakeQr:
+            def add_data(self, _payload):
+                pass
+
+            def make(self, fit=True):
+                assert fit is True
+
+            def get_matrix(self):
+                return [
+                    [True, False],
+                    [False, True],
+                ]
+
+        class _FakeQrModule:
+            def QRCode(self, border=1):
+                assert border == 1
+                return _FakeQr()
+
+        with patch.object(weixin, "_qrcode_mod", _FakeQrModule()):
+            assert weixin._render_terminal_qr("https://example.com/qr") is True
+
+        out = capsys.readouterr().out
+        assert "##" in out
+
+    def test_render_terminal_qr_returns_false_without_qrcode(self):
+        with patch.object(weixin, "_qrcode_mod", None):
+            assert weixin._render_terminal_qr("https://example.com/qr") is False
+
+
 class TestWeixinChunking:
     def test_split_text_splits_short_chatty_replies_into_separate_bubbles(self):
         adapter = _make_adapter()

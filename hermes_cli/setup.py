@@ -259,7 +259,31 @@ def prompt(question: str, default: str = None, password: bool = False) -> str:
 def _curses_prompt_choice(question: str, choices: list, default: int = 0) -> int:
     """Single-select menu using curses. Delegates to curses_radiolist."""
     from hermes_cli.curses_ui import curses_radiolist
-    return curses_radiolist(question, choices, selected=default, cancel_returns=-1)
+    return curses_radiolist(question, choices, selected=default, cancel_returns=default)
+
+
+def _prompt_toolkit_prompt_choice(question: str, choices: list, default: int = 0) -> int:
+    """Cross-platform single-select fallback using prompt_toolkit dialogs."""
+    if not is_interactive_stdin():
+        return -1
+
+    try:
+        from prompt_toolkit.shortcuts import radiolist_dialog
+
+        values = [(i, choice) for i, choice in enumerate(choices)]
+        result = radiolist_dialog(
+            title="Hermes Setup",
+            text=question,
+            values=values,
+            default=default,
+            ok_text="Select",
+            cancel_text="Keep current",
+        ).run()
+        if result is None:
+            return default
+        return int(result)
+    except Exception:
+        return -1
 
 
 
@@ -270,6 +294,8 @@ def prompt_choice(question: str, choices: list, default: int = 0) -> int:
     Ctrl+C exits the wizard.
     """
     idx = _curses_prompt_choice(question, choices, default)
+    if idx < 0:
+        idx = _prompt_toolkit_prompt_choice(question, choices, default)
     if idx >= 0:
         if idx == default:
             print_info("  Skipped (keeping current)")

@@ -30,6 +30,17 @@ class TestDoctorPlatformHints:
         assert doctor._python_install_cmd() == "uv pip install"
         assert doctor._system_package_install_cmd("ripgrep") == "sudo apt install ripgrep"
 
+    def test_windows_package_hints_use_winget(self, monkeypatch):
+        monkeypatch.delenv("TERMUX_VERSION", raising=False)
+        monkeypatch.setenv("PREFIX", r"C:\Users\alice")
+        monkeypatch.setattr(sys, "platform", "win32")
+
+        assert doctor._is_termux() is False
+        assert doctor._system_package_install_cmd("git") == "winget install --id Git.Git"
+        assert doctor._system_package_install_cmd("ripgrep") == "winget install --id BurntSushi.ripgrep.MSVC"
+        assert doctor._system_package_install_cmd("ffmpeg") == "winget install --id Gyan.FFmpeg"
+        assert doctor._system_package_install_cmd("nodejs") == "winget install --id OpenJS.NodeJS.LTS"
+
 
 class TestProviderEnvDetection:
     def test_detects_openai_api_key(self):
@@ -292,3 +303,40 @@ def test_run_doctor_termux_does_not_mark_browser_available_without_agent_browser
     assert "system dependency not met" in out
     assert "agent-browser is not installed (expected in the tested Termux path)" in out
     assert "npm install -g agent-browser && agent-browser install" in out
+
+
+def test_run_doctor_windows_reports_git_bash_and_install_hints(monkeypatch, tmp_path):
+    helper = TestDoctorMemoryProviderSection()
+
+    monkeypatch.setattr(doctor_mod.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "telegram", types.ModuleType("telegram"))
+    monkeypatch.setitem(sys.modules, "discord", types.ModuleType("discord"))
+
+    def fake_which(cmd):
+        if cmd == "powershell":
+            return r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        if cmd == "winget":
+            return r"C:\Users\alice\AppData\Local\Microsoft\WindowsApps\winget.exe"
+        return None
+
+    monkeypatch.setattr(doctor_mod.shutil, "which", fake_which)
+    monkeypatch.setattr(
+        doctor_mod,
+        "_windows_git_bash_status",
+        lambda: (
+            False,
+            "Git Bash not found. Hermes Agent requires Git for Windows on Windows.",
+        ),
+    )
+
+    out = helper._run_doctor_and_capture(monkeypatch, tmp_path, provider="")
+
+    assert "PowerShell" in out
+    assert "winget" in out
+    assert "git not found" in out
+    assert "Install Git for Windows: winget install --id Git.Git" in out
+    assert "Git Bash not found" in out
+    assert "HERMES_GIT_BASH_PATH" in out
+    assert "Install for faster search: winget install --id BurntSushi.ripgrep.MSVC" in out
+    assert "Install for audio workflows: winget install --id Gyan.FFmpeg" in out
+    assert "Install Node.js on Windows with: winget install --id OpenJS.NodeJS.LTS" in out

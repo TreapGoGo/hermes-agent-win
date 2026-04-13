@@ -14,15 +14,21 @@ Run the one-line installer:
 
 ```bash
 # Linux / macOS / WSL2 / Android (Termux)
-curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.sh | bash
 ```
 
 :::tip Android / Termux
 If you're installing on a phone, see the dedicated [Termux guide](./termux.md) for the tested manual path, supported extras, and current Android-specific limitations.
 :::
 
-:::tip Windows Users
-Install [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) first, then run the command above inside your WSL2 terminal.
+:::tip Windows Preview
+For native Windows CLI install in this fork, run:
+
+```powershell
+irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex
+```
+
+WSL2 is still the most compatible option for Unix-specific workflows.
 :::
 
 After it finishes, reload your shell:

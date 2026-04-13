@@ -122,6 +122,7 @@ def get_available_skills() -> Dict[str, List[str]]:
 
 # Cache update check results for 6 hours to avoid repeated git fetches
 _UPDATE_CHECK_CACHE_SECONDS = 6 * 3600
+_OFFICIAL_REPO_SLUG = "NousResearch/hermes-agent"
 
 
 def check_for_updates() -> Optional[int]:
@@ -211,21 +212,58 @@ def _git_short_hash(repo_dir: Path, rev: str) -> Optional[str]:
     return value or None
 
 
+def _git_text(repo_dir: Path, *args: str) -> Optional[str]:
+    """Run a git command and return stripped stdout on success."""
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=str(repo_dir),
+        )
+    except Exception:
+        return None
+    if result.returncode != 0:
+        return None
+    value = (result.stdout or "").strip()
+    return value or None
+
+
+def _normalize_git_remote_slug(url: str) -> Optional[str]:
+    """Convert SSH/HTTPS git remote URLs to owner/repo form."""
+    if not url:
+        return None
+    cleaned = url.strip()
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    if cleaned.startswith("git@github.com:"):
+        return cleaned.split("git@github.com:", 1)[1]
+    if "github.com/" in cleaned:
+        return cleaned.split("github.com/", 1)[1].strip("/")
+    return None
+
+
 def get_git_banner_state(repo_dir: Optional[Path] = None) -> Optional[dict]:
-    """Return upstream/local git hashes for the startup banner."""
+    """Return repo identity data for the startup banner."""
     repo_dir = repo_dir or _resolve_repo_dir()
     if repo_dir is None:
         return None
 
-    upstream = _git_short_hash(repo_dir, "origin/main")
     local = _git_short_hash(repo_dir, "HEAD")
-    if not upstream or not local:
+    branch = _git_text(repo_dir, "branch", "--show-current") or "detached"
+    origin_slug = _normalize_git_remote_slug(_git_text(repo_dir, "remote", "get-url", "origin") or "") or "origin"
+    upstream = _git_short_hash(repo_dir, "upstream/main")
+    base_ref = "upstream/main" if upstream else "origin/main"
+    base_hash = upstream or _git_short_hash(repo_dir, "origin/main")
+
+    if not base_hash or not local:
         return None
 
     ahead = 0
     try:
         result = subprocess.run(
-            ["git", "rev-list", "--count", "origin/main..HEAD"],
+            ["git", "rev-list", "--count", f"{base_ref}..HEAD"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -236,7 +274,15 @@ def get_git_banner_state(repo_dir: Optional[Path] = None) -> Optional[dict]:
     except Exception:
         ahead = 0
 
-    return {"upstream": upstream, "local": local, "ahead": max(ahead, 0)}
+    return {
+        "origin_slug": origin_slug,
+        "branch": branch,
+        "base_label": "upstream" if upstream else origin_slug,
+        "base": base_hash,
+        "local": local,
+        "ahead": max(ahead, 0),
+        "is_fork": origin_slug != _OFFICIAL_REPO_SLUG,
+    }
 
 
 def format_banner_version_label() -> str:
@@ -246,15 +292,26 @@ def format_banner_version_label() -> str:
     if not state:
         return base
 
-    upstream = state["upstream"]
+    base_hash = state["base"]
     local = state["local"]
+    branch = state.get("branch") or "detached"
     ahead = int(state.get("ahead") or 0)
+    origin_slug = state.get("origin_slug") or "origin"
+    is_fork = bool(state.get("is_fork"))
 
-    if ahead <= 0 or upstream == local:
-        return f"{base} · upstream {upstream}"
+    if is_fork:
+        fork_label = f"{origin_slug} {branch} {local}"
+        if ahead <= 0 or base_hash == local:
+            return f"{base} · {fork_label}"
+
+        carried_word = "commit" if ahead == 1 else "commits"
+        return f"{base} · {fork_label} · upstream {base_hash} (+{ahead} carried {carried_word})"
+
+    if ahead <= 0 or base_hash == local:
+        return f"{base} · {branch} {local}"
 
     carried_word = "commit" if ahead == 1 else "commits"
-    return f"{base} · upstream {upstream} · local {local} (+{ahead} carried {carried_word})"
+    return f"{base} · {branch} {local} (+{ahead} local {carried_word})"
 
 
 # =========================================================================

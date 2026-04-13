@@ -41,6 +41,11 @@ except ImportError:  # pragma: no cover - dependency gate
     AIOHTTP_AVAILABLE = False
 
 try:
+    import qrcode as _qrcode_mod
+except ImportError:  # pragma: no cover - optional UI helper
+    _qrcode_mod = None  # type: ignore[assignment]
+
+try:
     from cryptography.hazmat.backends import default_backend
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -118,6 +123,27 @@ _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 def check_weixin_requirements() -> bool:
     """Return True when runtime dependencies for Weixin are available."""
     return AIOHTTP_AVAILABLE and CRYPTO_AVAILABLE
+
+
+def _render_terminal_qr(payload: str) -> bool:
+    """Render a QR code using plain ASCII blocks for PowerShell-friendly output."""
+    if _qrcode_mod is None:
+        return False
+
+    try:
+        qr = _qrcode_mod.QRCode(border=1)
+        qr.add_data(payload)
+        qr.make(fit=True)
+        matrix = qr.get_matrix()
+        lines = [
+            "".join("##" if cell else "  " for cell in row).rstrip()
+            for row in matrix
+        ]
+        print("\n".join(lines))
+        return True
+    except Exception:
+        logger.exception("weixin: terminal QR render failed")
+        return False
 
 
 def _safe_id(value: Optional[str], keep: int = 8) -> str:
@@ -956,14 +982,7 @@ async def qr_login(
         print("\n请使用微信扫描以下二维码：")
         if qrcode_url:
             print(qrcode_url)
-        try:
-            import qrcode
-
-            qr = qrcode.QRCode()
-            qr.add_data(qrcode_url or qrcode_value)
-            qr.make(fit=True)
-            qr.print_ascii(invert=True)
-        except Exception:
+        if not _render_terminal_qr(qrcode_url or qrcode_value):
             print("（终端二维码渲染失败，请直接打开上面的二维码链接）")
 
         deadline = time.time() + timeout_seconds
@@ -1012,6 +1031,7 @@ async def qr_login(
                     qrcode_url = str(qr_resp.get("qrcode_img_content") or "")
                     if qrcode_url:
                         print(qrcode_url)
+                    _render_terminal_qr(qrcode_url or qrcode_value)
                 except Exception as exc:
                     logger.error("weixin: QR refresh failed: %s", exc)
                     return None

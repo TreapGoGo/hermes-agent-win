@@ -5,16 +5,18 @@
 # Uses uv for fast Python provisioning and package management.
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex
 #
 # Or download and run with options:
 #   .\install.ps1 -NoVenv -SkipSetup
+#   .\install.ps1 -Launch
 #
 # ============================================================================
 
 param(
     [switch]$NoVenv,
     [switch]$SkipSetup,
+    [switch]$Launch,
     [string]$Branch = "main",
     [string]$HermesHome = "$env:LOCALAPPDATA\hermes",
     [string]$InstallDir = "$env:LOCALAPPDATA\hermes\hermes-agent"
@@ -26,8 +28,13 @@ $ErrorActionPreference = "Stop"
 # Configuration
 # ============================================================================
 
-$RepoUrlSsh = "git@github.com:NousResearch/hermes-agent.git"
-$RepoUrlHttps = "https://github.com/NousResearch/hermes-agent.git"
+$RepoOwner = "TreapGoGo"
+$RepoName = "hermes-agent-win"
+$RepoSlug = "$RepoOwner/$RepoName"
+$RepoUrlSsh = "git@github.com:${RepoSlug}.git"
+$RepoUrlHttps = "https://github.com/$RepoSlug.git"
+$RepoRawBase = "https://raw.githubusercontent.com/$RepoSlug"
+$RepoArchiveBase = "https://github.com/$RepoSlug/archive/refs/heads"
 $PythonVersion = "3.11"
 $NodeVersion = "22"
 
@@ -63,6 +70,111 @@ function Write-Warn {
 function Write-Err {
     param([string]$Message)
     Write-Host "✗ $Message" -ForegroundColor Red
+}
+
+function Resolve-GitBashPath {
+    $candidates = @()
+
+    if ($env:HERMES_GIT_BASH_PATH) {
+        $candidates += $env:HERMES_GIT_BASH_PATH
+    }
+
+    try {
+        $bashCmd = Get-Command bash.exe -ErrorAction SilentlyContinue
+        if ($bashCmd -and $bashCmd.Source) {
+            $candidates += $bashCmd.Source
+        }
+    } catch { }
+
+    $candidates += @(
+        "$env:ProgramFiles\Git\bin\bash.exe",
+        "$env:ProgramFiles\Git\usr\bin\bash.exe",
+        "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
+        "${env:ProgramFiles(x86)}\Git\usr\bin\bash.exe",
+        "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe",
+        "$env:LOCALAPPDATA\Programs\Git\usr\bin\bash.exe"
+    )
+
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Resolve-HermesCommand {
+    if (-not $NoVenv) {
+        $venvHermes = "$InstallDir\venv\Scripts\hermes.exe"
+        if (Test-Path $venvHermes) {
+            return $venvHermes
+        }
+    }
+
+    $cmd = Get-Command hermes -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) {
+        return $cmd.Source
+    }
+
+    return $null
+}
+
+function Test-HermesStartup {
+    Write-Info "Verifying Hermes command in this PowerShell session..."
+
+    $hermesCmd = Resolve-HermesCommand
+    if (-not $hermesCmd) {
+        Write-Err "hermes command was not found after installation"
+        Write-Info "Open a new PowerShell window and try: hermes version"
+        return $false
+    }
+
+    try {
+        $versionOutput = & $hermesCmd version 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $script:HermesCommandPath = $hermesCmd
+            Write-Success "Hermes command works in this PowerShell session"
+            if ($versionOutput) {
+                $firstLine = ($versionOutput | Select-Object -First 1).ToString().Trim()
+                if ($firstLine) {
+                    Write-Info $firstLine
+                }
+            }
+            return $true
+        }
+    } catch {
+        Write-Warn "Hermes command check failed: $_"
+    }
+
+    Write-Err "Hermes installed, but the startup check failed"
+    Write-Info "Try: $hermesCmd version"
+    return $false
+}
+
+function Prompt-LaunchHermes {
+    if (-not $script:HermesCommandPath) {
+        $script:HermesCommandPath = Resolve-HermesCommand
+    }
+
+    if (-not $script:HermesCommandPath) {
+        return
+    }
+
+    Write-Host ""
+    if ($Launch) {
+        Write-Info "Launching Hermes now..."
+        & $script:HermesCommandPath
+        return
+    }
+
+    $response = Read-Host "Launch Hermes in this PowerShell window now? [Y/n]"
+    if ($response -eq "" -or $response -match "^[Yy]") {
+        Write-Info "Launching Hermes now..."
+        & $script:HermesCommandPath
+    } else {
+        Write-Info "Skipped. You can launch it anytime in this window with: hermes"
+    }
 }
 
 # ============================================================================
@@ -203,6 +315,23 @@ function Test-Git {
     Write-Err "Git not found"
     Write-Info "Please install Git from:"
     Write-Info "  https://git-scm.com/download/win"
+    return $false
+}
+
+function Configure-GitBash {
+    Write-Info "Checking Git Bash..."
+
+    $bashPath = Resolve-GitBashPath
+    if ($bashPath) {
+        [Environment]::SetEnvironmentVariable("HERMES_GIT_BASH_PATH", $bashPath, "User")
+        $env:HERMES_GIT_BASH_PATH = $bashPath
+        Write-Success "Git Bash ready ($bashPath)"
+        return $true
+    }
+
+    Write-Warn "Git was found, but Git Bash was not detected automatically"
+    Write-Info "Hermes terminal tools on Windows use Git Bash internally"
+    Write-Info "If commands fail later, reinstall Git for Windows or set HERMES_GIT_BASH_PATH"
     return $false
 }
 
@@ -461,7 +590,7 @@ function Install-Repository {
             if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue }
             Write-Warn "Git clone failed — downloading ZIP archive instead..."
             try {
-                $zipUrl = "https://github.com/NousResearch/hermes-agent/archive/refs/heads/$Branch.zip"
+                $zipUrl = "$RepoArchiveBase/$Branch.zip"
                 $zipPath = "$env:TEMP\hermes-agent-$Branch.zip"
                 $extractPath = "$env:TEMP\hermes-agent-extract"
                 
@@ -773,8 +902,8 @@ function Start-GatewayIfConfigured {
 
     if (-not $hasMessaging) { return }
 
-    $hermesCmd = "$InstallDir\venv\Scripts\hermes.exe"
-    if (-not (Test-Path $hermesCmd)) {
+    $hermesCmd = Resolve-HermesCommand
+    if (-not $hermesCmd) {
         $hermesCmd = "hermes"
     }
 
@@ -861,8 +990,17 @@ function Write-Completion {
     
     Write-Host "─────────────────────────────────────────────────────────" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "⚡ Restart your terminal for PATH changes to take effect" -ForegroundColor Yellow
+    Write-Host "⚡ This PowerShell window is ready right now" -ForegroundColor Yellow
+    Write-Host "   New terminals will pick up the PATH change automatically after restart" -ForegroundColor Yellow
     Write-Host ""
+
+    if ($script:HermesCommandPath) {
+        Write-Host "✅ You can run this immediately:" -ForegroundColor Cyan
+        Write-Host "   hermes" -ForegroundColor Green
+        Write-Host "   hermes version" -ForegroundColor Green
+        Write-Host "   hermes doctor" -ForegroundColor Green
+        Write-Host ""
+    }
     
     if (-not $HasNode) {
         Write-Host "Note: Node.js could not be installed automatically." -ForegroundColor Yellow
@@ -888,6 +1026,7 @@ function Main {
     if (-not (Install-Uv)) { throw "uv installation failed — cannot continue" }
     if (-not (Test-Python)) { throw "Python $PythonVersion not available — cannot continue" }
     if (-not (Test-Git)) { throw "Git not found — install from https://git-scm.com/download/win" }
+    Configure-GitBash | Out-Null
     Test-Node              # Auto-installs if missing
     Install-SystemPackages  # ripgrep + ffmpeg in one step
     
@@ -896,11 +1035,15 @@ function Main {
     Install-Dependencies
     Install-NodeDeps
     Set-PathVariable
+    if (-not (Test-HermesStartup)) {
+        throw "Hermes startup check failed"
+    }
     Copy-ConfigTemplates
     Invoke-SetupWizard
     Start-GatewayIfConfigured
     
     Write-Completion
+    Prompt-LaunchHermes
 }
 
 # Wrap in try/catch so errors don't kill the terminal when run via:
@@ -913,7 +1056,7 @@ try {
     Write-Err "Installation failed: $_"
     Write-Host ""
     Write-Info "If the error is unclear, try downloading and running the script directly:"
-    Write-Host "  Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1' -OutFile install.ps1" -ForegroundColor Yellow
+    Write-Host "  Invoke-WebRequest -Uri '$RepoRawBase/$Branch/scripts/install.ps1' -OutFile install.ps1" -ForegroundColor Yellow
     Write-Host "  .\install.ps1" -ForegroundColor Yellow
     Write-Host ""
 }

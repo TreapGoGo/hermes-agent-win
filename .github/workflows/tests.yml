@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-main]
   pull_request:
-    branches: [main]
+    branches: [main, windows-main]
 
 # Cancel in-progress runs for the same PR/branch
 concurrency:
@@ -40,6 +40,43 @@ jobs:
           python -m pytest tests/ -q --ignore=tests/integration --ignore=tests/e2e --tb=short -n auto
         env:
           # Ensure tests don't accidentally call real APIs
+          OPENROUTER_API_KEY: ""
+          OPENAI_API_KEY: ""
+          NOUS_API_KEY: ""
+
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+
+      - name: Install dependencies
+        run: |
+          uv venv .venv --python 3.11
+          .\.venv\Scripts\python.exe -m pip install -e ".[all,dev]"
+
+      - name: Run Hermes CLI smoke
+        run: |
+          .\.venv\Scripts\hermes.exe version
+          .\.venv\Scripts\python.exe -m hermes_cli.main --version
+
+      - name: Run Windows smoke tests
+        run: |
+          .\.venv\Scripts\python.exe -m pytest `
+            tests/tools/test_windows_compat.py `
+            tests/hermes_cli/test_doctor.py `
+            tests/hermes_cli/test_setup.py `
+            tests/cli/test_cli_init.py `
+            tests/hermes_cli/test_windows_installers.py `
+            -q --tb=short
+        env:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
           NOUS_API_KEY: ""

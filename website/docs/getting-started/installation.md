@@ -1,7 +1,7 @@
 ---
 sidebar_position: 2
 title: "Installation"
-description: "Install Hermes Agent on Linux, macOS, WSL2, or Android via Termux"
+description: "Install Hermes Agent on Linux, macOS, WSL2, Windows Preview, or Android via Termux"
 ---
 
 # Installation
@@ -13,15 +13,23 @@ Get Hermes Agent up and running in under two minutes with the one-line installer
 ### Linux / macOS / WSL2
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.sh | bash
 ```
+
+### Windows Preview
+
+```powershell
+irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex
+```
+
+The PowerShell installer updates the current session, verifies `hermes version`, and can launch Hermes immediately when installation finishes.
 
 ### Android / Termux
 
 Hermes now ships a Termux-aware installer path too:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.sh | bash
 ```
 
 The installer detects Termux automatically and switches to a tested Android flow:
@@ -33,8 +41,8 @@ The installer detects Termux automatically and switches to a tested Android flow
 
 If you want the fully explicit path, follow the dedicated [Termux guide](./termux.md).
 
-:::warning Windows
-Native Windows is **not supported**. Please install [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) and run Hermes Agent from there. The install command above works inside WSL2.
+:::warning Windows Preview
+Native Windows support in this fork is currently a **CLI-first preview**. Core install, setup, doctor, and chat flows are the target. WSL2 is still the most compatible path for service-heavy, browser-heavy, or Unix-specific workflows.
 :::
 
 ### What the Installer Does
@@ -91,7 +99,7 @@ If you prefer full control over the installation process, follow these steps.
 Clone with `--recurse-submodules` to pull the required submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/NousResearch/hermes-agent.git
+git clone --recurse-submodules https://github.com/TreapGoGo/hermes-agent-win.git
 cd hermes-agent
 ```
 
@@ -252,7 +260,7 @@ For those who just want the commands:
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Clone & enter
-git clone --recurse-submodules https://github.com/NousResearch/hermes-agent.git
+git clone --recurse-submodules https://github.com/TreapGoGo/hermes-agent-win.git
 cd hermes-agent
 
 # Create venv with Python 3.11
