@@ -33,6 +33,54 @@ logger = logging.getLogger(__name__)
 # Suppress startup messages for clean CLI experience
 os.environ["HERMES_QUIET"] = "1"  # Our own modules
 
+
+def _prefer_safe_windows_tui() -> bool:
+    """Return True when Hermes should use the conservative Windows TUI path.
+
+    PowerShell/ConHost can still struggle with prompt_toolkit + Rich redraws,
+    especially when large Unicode banners are printed before the interactive
+    prompt takes over. Default to the safer startup path on native Windows and
+    allow advanced users to opt back into the richer UI explicitly.
+    """
+    if os.name != "nt":
+        return False
+    override = (os.getenv("HERMES_WINDOWS_RICH_UI") or "").strip().lower()
+    return override not in {"1", "true", "yes", "on"}
+
+
+def _configure_windows_console_io() -> None:
+    """Best-effort UTF-8 setup for native Windows consoles."""
+    if os.name != "nt":
+        return
+
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleOutputCP(65001)
+        kernel32.SetConsoleCP(65001)
+    except Exception:
+        pass
+
+    for stream_name in ("stdout", "stderr", "stdin"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        kwargs = {"encoding": "utf-8"}
+        if stream_name != "stdin":
+            kwargs["errors"] = "replace"
+        try:
+            reconfigure(**kwargs)
+        except Exception:
+            pass
+
+    os.environ.setdefault("PYTHONUTF8", "1")
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+
+
+_configure_windows_console_io()
+
 import yaml
 
 # prompt_toolkit for fixed input area TUI
@@ -1408,22 +1456,35 @@ def _build_compact_banner() -> str:
     title_color = _skin.get_color("banner_title", "#FFBF00") if _skin else "#FFBF00"
     dim_color = _skin.get_color("banner_dim", "#B8860B") if _skin else "#B8860B"
 
+    safe_windows_tui = _prefer_safe_windows_tui()
+
     if skin_name == "default":
-        line1 = "⚕ NOUS HERMES - AI Agent Framework"
-        tiny_line = "⚕ NOUS HERMES"
+        if safe_windows_tui:
+            line1 = "HERMES AGENT - AI Agent Framework"
+            tiny_line = "HERMES AGENT"
+        else:
+            line1 = "⚕ NOUS HERMES - AI Agent Framework"
+            tiny_line = "⚕ NOUS HERMES"
     else:
         agent_name = _skin.get_branding("agent_name", "Hermes Agent") if _skin else "Hermes Agent"
         line1 = f"{agent_name} - AI Agent Framework"
         tiny_line = agent_name
 
     version_line = format_banner_version_label()
+    if safe_windows_tui:
+        version_line = version_line.replace("·", "-")
 
     w = min(shutil.get_terminal_size().columns - 2, 88)
     if w < 30:
         return f"\n[{title_color}]{tiny_line}[/] [dim {dim_color}]- Nous Research[/]\n"
 
     inner = w - 2  # inside the box border
-    bar = "═" * w
+    if safe_windows_tui:
+        bar = "-" * w
+        top_left, top_right, side, bottom_left, bottom_right = "+", "+", "|", "+", "+"
+    else:
+        bar = "═" * w
+        top_left, top_right, side, bottom_left, bottom_right = "╔", "╗", "║", "╚", "╝"
     content_width = inner - 2
 
     # Truncate and pad to fit
@@ -1431,10 +1492,10 @@ def _build_compact_banner() -> str:
     line2 = version_line[:content_width].ljust(content_width)
 
     return (
-        f"\n[bold {border_color}]╔{bar}╗[/]\n"
-        f"[bold {border_color}]║[/] [{title_color}]{line1}[/] [bold {border_color}]║[/]\n"
-        f"[bold {border_color}]║[/] [dim {dim_color}]{line2}[/] [bold {border_color}]║[/]\n"
-        f"[bold {border_color}]╚{bar}╝[/]\n"
+        f"\n[bold {border_color}]{top_left}{bar}{top_right}[/]\n"
+        f"[bold {border_color}]{side}[/] [{title_color}]{line1}[/] [bold {border_color}]{side}[/]\n"
+        f"[bold {border_color}]{side}[/] [dim {dim_color}]{line2}[/] [bold {border_color}]{side}[/]\n"
+        f"[bold {border_color}]{bottom_left}{bar}{bottom_right}[/]\n"
     )
 
 
@@ -2935,9 +2996,11 @@ class HermesCLI:
             ChatConsole().print(f"[bold red]Failed to initialize agent: {e}[/]")
             return False
     
-    def show_banner(self):
+    def show_banner(self, clear_screen: bool = True):
         """Display the welcome banner in Claude Code style."""
-        self.console.clear()
+        safe_windows_tui = _prefer_safe_windows_tui()
+        if clear_screen:
+            self.console.clear()
 
         # Get context length for display before branching so it remains
         # available to the low-context warning logic in compact mode too.
@@ -2948,7 +3011,7 @@ class HermesCLI:
         # Auto-compact for narrow terminals — the full banner with caduceus
         # + tool list needs ~80 columns minimum to render without wrapping.
         term_width = shutil.get_terminal_size().columns
-        use_compact = self.compact or term_width < 80
+        use_compact = self.compact or term_width < 80 or safe_windows_tui
         
         if use_compact:
             self.console.print(_build_compact_banner())
@@ -5264,7 +5327,7 @@ class HermesCLI:
             if self._app:
                 cc = ChatConsole()
                 term_w = shutil.get_terminal_size().columns
-                if self.compact or term_w < 80:
+                if self.compact or term_w < 80 or _prefer_safe_windows_tui():
                     cc.print(_build_compact_banner())
                 else:
                     tools = get_tool_definitions(enabled_toolsets=self.enabled_toolsets, quiet_mode=True)
@@ -5281,7 +5344,12 @@ class HermesCLI:
                         session_id=self.session_id,
                         context_length=ctx_len,
                     )
-                _cprint("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
+                fresh_start = (
+                    "  Fresh start! Screen cleared and conversation reset.\n"
+                    if _prefer_safe_windows_tui()
+                    else "  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n"
+                )
+                _cprint(fresh_start)
                 # Show a random tip on new session
                 try:
                     from hermes_cli.tips import get_random_tip
@@ -5291,12 +5359,16 @@ class HermesCLI:
                         _tip_color = get_active_skin().get_color("banner_dim", "#B8860B")
                     except Exception:
                         _tip_color = "#B8860B"
-                    cc.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
+                    tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
+                    cc.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
                 except Exception:
                     pass
             else:
                 self.show_banner()
-                print("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
+                if _prefer_safe_windows_tui():
+                    print("  Fresh start! Screen cleared and conversation reset.\n")
+                else:
+                    print("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
                 # Show a random tip on new session
                 try:
                     from hermes_cli.tips import get_random_tip
@@ -5306,7 +5378,8 @@ class HermesCLI:
                         _tip_color = get_active_skin().get_color("banner_dim", "#B8860B")
                     except Exception:
                         _tip_color = "#B8860B"
-                    self.console.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
+                    tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
+                    self.console.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
                 except Exception:
                     pass
         elif canonical == "history":
@@ -8126,14 +8199,15 @@ class HermesCLI:
         # responses, and prompt all appear pinned to the bottom — empty
         # space stays above, not below.  This prints enough blank lines to
         # scroll the cursor to the last row before any content is rendered.
-        try:
-            _term_lines = shutil.get_terminal_size().lines
-            if _term_lines > 2:
-                print("\n" * (_term_lines - 1), end="", flush=True)
-        except Exception:
-            pass
+        if not _prefer_safe_windows_tui():
+            try:
+                _term_lines = shutil.get_terminal_size().lines
+                if _term_lines > 2:
+                    print("\n" * (_term_lines - 1), end="", flush=True)
+            except Exception:
+                pass
 
-        self.show_banner()
+        self.show_banner(clear_screen=not _prefer_safe_windows_tui())
 
         # One-line Honcho session indicator (TTY-only, not captured by agent).
         # Only show when the user explicitly configured Honcho for Hermes
@@ -8161,7 +8235,8 @@ class HermesCLI:
                 _tip_color = _welcome_skin.get_color("banner_dim", "#B8860B")
             except Exception:
                 _tip_color = "#B8860B"
-            self.console.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
+            tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
+            self.console.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
         except Exception:
             pass  # Tips are non-critical — never break startup
         if self.preloaded_skills and not self._startup_skills_line_shown:
@@ -8245,8 +8320,14 @@ class HermesCLI:
                 security_cfg = self.config.get("security", {}) or {}
                 tirith_enabled = security_cfg.get("tirith_enabled", True)
                 if tirith_enabled:
-                    _cprint(f"  {_DIM}⚠ tirith security scanner enabled but not available "
-                            f"— command scanning will use pattern matching only{_RST}")
+                    if _prefer_safe_windows_tui():
+                        self.console.print(
+                            "[dim]  WARNING: tirith security scanner enabled but not available "
+                            "- command scanning will use pattern matching only[/]"
+                        )
+                    else:
+                        _cprint(f"  {_DIM}⚠ tirith security scanner enabled but not available "
+                                f"— command scanning will use pattern matching only{_RST}")
         except Exception:
             pass  # Non-fatal — fail-open at scan time if unavailable
         
