@@ -33,21 +33,6 @@ logger = logging.getLogger(__name__)
 # Suppress startup messages for clean CLI experience
 os.environ["HERMES_QUIET"] = "1"  # Our own modules
 
-
-def _prefer_safe_windows_tui() -> bool:
-    """Return True when Hermes should use the conservative Windows TUI path.
-
-    PowerShell/ConHost can still struggle with prompt_toolkit + Rich redraws,
-    especially when large Unicode banners are printed before the interactive
-    prompt takes over. Default to the safer startup path on native Windows and
-    allow advanced users to opt back into the richer UI explicitly.
-    """
-    if os.name != "nt":
-        return False
-    override = (os.getenv("HERMES_WINDOWS_RICH_UI") or "").strip().lower()
-    return override not in {"1", "true", "yes", "on"}
-
-
 def _configure_windows_console_io() -> None:
     """Best-effort UTF-8 setup for native Windows consoles."""
     if os.name != "nt":
@@ -1393,11 +1378,22 @@ class ChatConsole:
             highlight=False,
         )
 
+    @property
+    def width(self) -> int:
+        return shutil.get_terminal_size((80, 24)).columns
+
+    def clear(self):
+        try:
+            sys.stdout.write("\033[2J\033[H")
+            sys.stdout.flush()
+        except Exception:
+            pass
+
     def print(self, *args, **kwargs):
         self._buffer.seek(0)
         self._buffer.truncate()
         # Read terminal width at render time so panels adapt to current size
-        self._inner.width = shutil.get_terminal_size((80, 24)).columns
+        self._inner.width = self.width
         self._inner.print(*args, **kwargs)
         output = self._buffer.getvalue()
         for line in output.rstrip("\n").split("\n"):
@@ -1456,35 +1452,23 @@ def _build_compact_banner() -> str:
     title_color = _skin.get_color("banner_title", "#FFBF00") if _skin else "#FFBF00"
     dim_color = _skin.get_color("banner_dim", "#B8860B") if _skin else "#B8860B"
 
-    safe_windows_tui = _prefer_safe_windows_tui()
-
     if skin_name == "default":
-        if safe_windows_tui:
-            line1 = "HERMES AGENT - AI Agent Framework"
-            tiny_line = "HERMES AGENT"
-        else:
-            line1 = "⚕ NOUS HERMES - AI Agent Framework"
-            tiny_line = "⚕ NOUS HERMES"
+        line1 = "⚕ NOUS HERMES - AI Agent Framework"
+        tiny_line = "⚕ NOUS HERMES"
     else:
         agent_name = _skin.get_branding("agent_name", "Hermes Agent") if _skin else "Hermes Agent"
         line1 = f"{agent_name} - AI Agent Framework"
         tiny_line = agent_name
 
     version_line = format_banner_version_label()
-    if safe_windows_tui:
-        version_line = version_line.replace("·", "-")
 
     w = min(shutil.get_terminal_size().columns - 2, 88)
     if w < 30:
         return f"\n[{title_color}]{tiny_line}[/] [dim {dim_color}]- Nous Research[/]\n"
 
     inner = w - 2  # inside the box border
-    if safe_windows_tui:
-        bar = "-" * w
-        top_left, top_right, side, bottom_left, bottom_right = "+", "+", "|", "+", "+"
-    else:
-        bar = "═" * w
-        top_left, top_right, side, bottom_left, bottom_right = "╔", "╗", "║", "╚", "╝"
+    bar = "═" * w
+    top_left, top_right, side, bottom_left, bottom_right = "╔", "╗", "║", "╚", "╝"
     content_width = inner - 2
 
     # Truncate and pad to fit
@@ -2998,7 +2982,6 @@ class HermesCLI:
     
     def show_banner(self, clear_screen: bool = True):
         """Display the welcome banner in Claude Code style."""
-        safe_windows_tui = _prefer_safe_windows_tui()
         if clear_screen:
             self.console.clear()
 
@@ -3011,7 +2994,7 @@ class HermesCLI:
         # Auto-compact for narrow terminals — the full banner with caduceus
         # + tool list needs ~80 columns minimum to render without wrapping.
         term_width = shutil.get_terminal_size().columns
-        use_compact = self.compact or term_width < 80 or safe_windows_tui
+        use_compact = self.compact or term_width < 80
         
         if use_compact:
             self.console.print(_build_compact_banner())
@@ -5327,7 +5310,7 @@ class HermesCLI:
             if self._app:
                 cc = ChatConsole()
                 term_w = shutil.get_terminal_size().columns
-                if self.compact or term_w < 80 or _prefer_safe_windows_tui():
+                if self.compact or term_w < 80:
                     cc.print(_build_compact_banner())
                 else:
                     tools = get_tool_definitions(enabled_toolsets=self.enabled_toolsets, quiet_mode=True)
@@ -5344,12 +5327,7 @@ class HermesCLI:
                         session_id=self.session_id,
                         context_length=ctx_len,
                     )
-                fresh_start = (
-                    "  Fresh start! Screen cleared and conversation reset.\n"
-                    if _prefer_safe_windows_tui()
-                    else "  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n"
-                )
-                _cprint(fresh_start)
+                _cprint("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
                 # Show a random tip on new session
                 try:
                     from hermes_cli.tips import get_random_tip
@@ -5359,16 +5337,12 @@ class HermesCLI:
                         _tip_color = get_active_skin().get_color("banner_dim", "#B8860B")
                     except Exception:
                         _tip_color = "#B8860B"
-                    tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
-                    cc.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
+                    cc.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
                 except Exception:
                     pass
             else:
                 self.show_banner()
-                if _prefer_safe_windows_tui():
-                    print("  Fresh start! Screen cleared and conversation reset.\n")
-                else:
-                    print("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
+                print("  ✨ (◕‿◕)✨ Fresh start! Screen cleared and conversation reset.\n")
                 # Show a random tip on new session
                 try:
                     from hermes_cli.tips import get_random_tip
@@ -5378,8 +5352,7 @@ class HermesCLI:
                         _tip_color = get_active_skin().get_color("banner_dim", "#B8860B")
                     except Exception:
                         _tip_color = "#B8860B"
-                    tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
-                    self.console.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
+                    self.console.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
                 except Exception:
                     pass
         elif canonical == "history":
@@ -8195,11 +8168,18 @@ class HermesCLI:
 
     def run(self):
         """Run the interactive CLI loop with persistent input at bottom."""
+        if os.name == "nt":
+            # Route startup and interactive Rich output through prompt_toolkit's
+            # ANSI renderer on Windows. This keeps the exact same banner/text
+            # content as Linux while avoiding duplicated screen regions in
+            # PowerShell when Rich writes directly to stdout.
+            self.console = ChatConsole()
+
         # Push the entire TUI to the bottom of the terminal so the banner,
         # responses, and prompt all appear pinned to the bottom — empty
         # space stays above, not below.  This prints enough blank lines to
         # scroll the cursor to the last row before any content is rendered.
-        if not _prefer_safe_windows_tui():
+        if os.name != "nt":
             try:
                 _term_lines = shutil.get_terminal_size().lines
                 if _term_lines > 2:
@@ -8207,7 +8187,7 @@ class HermesCLI:
             except Exception:
                 pass
 
-        self.show_banner(clear_screen=not _prefer_safe_windows_tui())
+        self.show_banner(clear_screen=True)
 
         # One-line Honcho session indicator (TTY-only, not captured by agent).
         # Only show when the user explicitly configured Honcho for Hermes
@@ -8235,8 +8215,7 @@ class HermesCLI:
                 _tip_color = _welcome_skin.get_color("banner_dim", "#B8860B")
             except Exception:
                 _tip_color = "#B8860B"
-            tip_prefix = "Tip:" if _prefer_safe_windows_tui() else "✦ Tip:"
-            self.console.print(f"[dim {_tip_color}]{tip_prefix} {_tip}[/]")
+            self.console.print(f"[dim {_tip_color}]✦ Tip: {_tip}[/]")
         except Exception:
             pass  # Tips are non-critical — never break startup
         if self.preloaded_skills and not self._startup_skills_line_shown:
@@ -8320,14 +8299,8 @@ class HermesCLI:
                 security_cfg = self.config.get("security", {}) or {}
                 tirith_enabled = security_cfg.get("tirith_enabled", True)
                 if tirith_enabled:
-                    if _prefer_safe_windows_tui():
-                        self.console.print(
-                            "[dim]  WARNING: tirith security scanner enabled but not available "
-                            "- command scanning will use pattern matching only[/]"
-                        )
-                    else:
-                        _cprint(f"  {_DIM}⚠ tirith security scanner enabled but not available "
-                                f"— command scanning will use pattern matching only{_RST}")
+                    _cprint(f"  {_DIM}⚠ tirith security scanner enabled but not available "
+                            f"— command scanning will use pattern matching only{_RST}")
         except Exception:
             pass  # Non-fatal — fail-open at scan time if unavailable
         

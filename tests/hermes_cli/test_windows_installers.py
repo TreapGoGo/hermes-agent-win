@@ -20,7 +20,7 @@ def test_windows_installers_point_to_fork():
 def test_bash_installer_windows_hint_points_to_fork():
     install_sh = _read("scripts/install.sh")
     assert "TreapGoGo/hermes-agent-win" in install_sh
-    assert "irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex" in install_sh
+    assert "irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/windows-main/scripts/install.ps1 | iex" in install_sh
 
 
 def test_readme_advertises_windows_preview():
@@ -33,6 +33,7 @@ def test_readme_advertises_windows_preview():
 def test_windows_installer_verifies_and_launches_hermes():
     ps1 = _read("scripts/install.ps1")
 
+    assert '[string]$Branch = "windows-main"' in ps1
     assert "function Resolve-GitBashPath" in ps1
     assert "HERMES_GIT_BASH_PATH" in ps1
     assert "function Test-HermesStartup" in ps1

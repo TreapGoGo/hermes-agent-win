@@ -38,7 +38,7 @@ Works on Linux, macOS, WSL2, Android via Termux, and Windows Preview. The instal
 > **Android / Termux:** The tested manual path is documented in the [Termux guide](https://hermes-agent.nousresearch.com/docs/getting-started/termux). On Termux, Hermes installs a curated `.[termux]` extra because the full `.[all]` extra currently pulls Android-incompatible voice dependencies.
 >
 > **Windows Preview:** Native Windows CLI install is available via PowerShell:
-> `irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex`
+> `irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/windows-main/scripts/install.ps1 | iex`
 > The installer verifies `hermes` in the current PowerShell session and can launch it immediately.
 > WSL2 is still the most compatible path for service-heavy or Unix-specific workflows.
 

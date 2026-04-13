@@ -160,24 +160,9 @@ class TestLowContextWarning:
         warning_calls = [c for c in calls if "too low" in c]
         assert len(warning_calls) == 1
 
-    def test_windows_safe_tui_forces_compact_banner(self, cli_obj):
-        """Native Windows should use the conservative compact startup banner."""
-        cli_obj.agent.context_compressor.context_length = 32768
-
-        with patch("cli._prefer_safe_windows_tui", return_value=True), \
-             patch("shutil.get_terminal_size", return_value=os.terminal_size((160, 40))), \
-             patch("cli._build_compact_banner", return_value="windows compact"), \
-             patch("cli.build_welcome_banner") as welcome_banner:
-            cli_obj.show_banner(clear_screen=False)
-
-        printed = [str(c) for c in cli_obj.console.print.call_args_list]
-        assert any("windows compact" in call for call in printed)
-        welcome_banner.assert_not_called()
-
-    def test_windows_safe_tui_skips_clear_when_requested(self, cli_obj):
-        """Windows startup can preserve the screen to avoid redraw glitches."""
-        with patch("cli._prefer_safe_windows_tui", return_value=True), \
-             patch("cli._build_compact_banner", return_value="windows compact"):
+    def test_show_banner_can_skip_clear(self, cli_obj):
+        """Banner rendering can preserve existing terminal contents when requested."""
+        with patch("cli._build_compact_banner", return_value="compact banner"):
             cli_obj.show_banner(clear_screen=False)
 
         cli_obj.console.clear.assert_not_called()

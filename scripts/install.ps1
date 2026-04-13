@@ -5,7 +5,7 @@
 # Uses uv for fast Python provisioning and package management.
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/TreapGoGo/hermes-agent-win/windows-main/scripts/install.ps1 | iex
 #
 # Or download and run with options:
 #   .\install.ps1 -NoVenv -SkipSetup
@@ -17,7 +17,7 @@ param(
     [switch]$NoVenv,
     [switch]$SkipSetup,
     [switch]$Launch,
-    [string]$Branch = "main",
+    [string]$Branch = "windows-main",
     [string]$HermesHome = "$env:LOCALAPPDATA\hermes",
     [string]$InstallDir = "$env:LOCALAPPDATA\hermes\hermes-agent"
 )
