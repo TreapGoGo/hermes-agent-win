@@ -34,8 +34,8 @@ def test_windows_installer_verifies_and_launches_hermes():
     ps1 = _read("scripts/install.ps1")
 
     assert '[string]$Branch = "windows-main"' in ps1
-    assert "function Resolve-GitBashPath" in ps1
-    assert "HERMES_GIT_BASH_PATH" in ps1
+    assert "function Test-WindowsShell" in ps1
+    assert "HERMES_WINDOWS_SHELL" in ps1
     assert "function Test-HermesStartup" in ps1
     assert "& $hermesCmd version" in ps1
     assert "Launch Hermes in this PowerShell window now?" in ps1

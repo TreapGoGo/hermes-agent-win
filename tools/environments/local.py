@@ -134,12 +134,14 @@ def _sanitize_subprocess_env(base_env: dict | None, extra_env: dict | None = Non
     _profile_home = get_subprocess_home()
     if _profile_home:
         sanitized["HOME"] = _profile_home
+        if _IS_WINDOWS:
+            sanitized["USERPROFILE"] = _profile_home
 
     return sanitized
 
 
-def _find_bash() -> str:
-    """Find bash for command execution."""
+def _find_local_shell() -> str:
+    """Find the default local shell for command execution."""
     if not _IS_WINDOWS:
         return (
             shutil.which("bash")
@@ -149,37 +151,76 @@ def _find_bash() -> str:
             or "/bin/sh"
         )
 
-    custom = os.environ.get("HERMES_GIT_BASH_PATH")
+    custom = os.environ.get("HERMES_WINDOWS_SHELL")
     if custom and os.path.isfile(custom):
         return custom
 
-    found = shutil.which("bash")
-    if found:
-        return found
-
-    for candidate in (
-        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe"),
-        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Git", "bin", "bash.exe"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Git", "bin", "bash.exe"),
-    ):
-        if candidate and os.path.isfile(candidate):
-            return candidate
+    for name in ("powershell", "pwsh"):
+        found = shutil.which(name)
+        if found:
+            return found
 
     raise RuntimeError(
-        "Git Bash not found. Hermes Agent requires Git for Windows on Windows.\n"
-        "Install it from: https://git-scm.com/download/win\n"
-        "Or set HERMES_GIT_BASH_PATH to your bash.exe location."
+        "PowerShell not found. Hermes Agent requires Windows PowerShell or PowerShell 7 on Windows."
     )
 
 
-# Backward compat — process_registry.py imports this name
-_find_shell = _find_bash
+def _build_shell_args(
+    shell: str,
+    cmd_string: str,
+    *,
+    login: bool = False,
+    interactive: bool = False,
+) -> list[str]:
+    """Build argv for the platform-native local shell."""
+    if _IS_WINDOWS:
+        args = [shell, "-NoLogo", "-ExecutionPolicy", "Bypass"]
+        if not login:
+            args.append("-NoProfile")
+        if not interactive:
+            args.append("-NonInteractive")
+        args.extend(["-Command", cmd_string])
+        return args
+
+    if interactive:
+        return [shell, "-lic", cmd_string]
+    if login:
+        return [shell, "-l", "-c", cmd_string]
+    return [shell, "-c", cmd_string]
+
+
+def _powershell_quote(value: str) -> str:
+    """Quote a string as a PowerShell single-quoted literal."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _windows_cwd_expression(cwd: str) -> str:
+    """Return a PowerShell expression that resolves *cwd*."""
+    normalized = str(cwd or "").strip()
+    if normalized in {"", "."}:
+        return "(Get-Location).ProviderPath"
+    if normalized == "~":
+        return "$HOME"
+    if normalized.startswith("~/") or normalized.startswith("~\\"):
+        suffix = normalized[2:].replace("/", "\\")
+        return f"(Join-Path $HOME {_powershell_quote(suffix)})"
+    return _powershell_quote(normalized)
+
+
+# Backward compat — process_registry.py imports these names
+_find_bash = _find_local_shell
+_find_shell = _find_local_shell
 
 
 # Standard PATH entries for environments with minimal PATH.
 _SANE_PATH = (
     "/opt/homebrew/bin:/opt/homebrew/sbin:"
     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
+_WINDOWS_SANE_PATH_ENTRIES = (
+    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32"),
+    os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WindowsApps"),
 )
 
 
@@ -199,8 +240,18 @@ def _make_run_env(env: dict) -> dict:
         elif k not in _HERMES_PROVIDER_ENV_BLOCKLIST or _is_passthrough(k):
             run_env[k] = v
     existing_path = run_env.get("PATH", "")
-    if "/usr/bin" not in existing_path.split(":"):
-        run_env["PATH"] = f"{existing_path}:{_SANE_PATH}" if existing_path else _SANE_PATH
+    if _IS_WINDOWS:
+        path_entries = [p for p in existing_path.split(";") if p]
+        normalized = {os.path.normcase(p) for p in path_entries}
+        for entry in _WINDOWS_SANE_PATH_ENTRIES:
+            if entry and os.path.normcase(entry) not in normalized:
+                path_entries.append(entry)
+                normalized.add(os.path.normcase(entry))
+        if path_entries:
+            run_env["PATH"] = ";".join(path_entries)
+    else:
+        if "/usr/bin" not in existing_path.split(":"):
+            run_env["PATH"] = f"{existing_path}:{_SANE_PATH}" if existing_path else _SANE_PATH
 
     # Per-profile HOME isolation: redirect system tool configs (git, ssh, gh,
     # npm …) into {HERMES_HOME}/home/ when that directory exists.  Only the
@@ -209,6 +260,8 @@ def _make_run_env(env: dict) -> dict:
     _profile_home = get_subprocess_home()
     if _profile_home:
         run_env["HOME"] = _profile_home
+        if _IS_WINDOWS:
+            run_env["USERPROFILE"] = _profile_home
 
     return run_env
 
@@ -223,6 +276,10 @@ class LocalEnvironment(BaseEnvironment):
 
     def __init__(self, cwd: str = "", timeout: int = 60, env: dict = None):
         super().__init__(cwd=cwd or os.getcwd(), timeout=timeout, env=env)
+        if _IS_WINDOWS:
+            temp_dir = self.get_temp_dir()
+            self._snapshot_path = os.path.join(temp_dir, f"hermes-snap-{self._session_id}.json")
+            self._cwd_file = os.path.join(temp_dir, f"hermes-cwd-{self._session_id}.txt")
         self.init_session()
 
     def get_temp_dir(self) -> str:
@@ -239,23 +296,103 @@ class LocalEnvironment(BaseEnvironment):
         """
         for env_var in ("TMPDIR", "TMP", "TEMP"):
             candidate = self.env.get(env_var) or os.environ.get(env_var)
-            if candidate and candidate.startswith("/"):
+            if _IS_WINDOWS:
+                if candidate and os.path.isdir(candidate):
+                    return candidate
+            elif candidate and candidate.startswith("/"):
                 return candidate.rstrip("/") or "/"
 
         if os.path.isdir("/tmp") and os.access("/tmp", os.W_OK | os.X_OK):
             return "/tmp"
 
         candidate = tempfile.gettempdir()
+        if _IS_WINDOWS:
+            return candidate
         if candidate.startswith("/"):
             return candidate.rstrip("/") or "/"
 
         return "/tmp"
 
+    def init_session(self):
+        """Capture the starting shell environment for later commands."""
+        if not _IS_WINDOWS:
+            return super().init_session()
+
+        bootstrap = (
+            "$__hermes_env = @{}; "
+            "Get-ChildItem Env: | ForEach-Object { $__hermes_env[$_.Name] = $_.Value }; "
+            f"$__hermes_env | ConvertTo-Json -Compress | Set-Content -LiteralPath {_powershell_quote(self._snapshot_path)} -Encoding utf8; "
+            f"$__hermes_pwd = (Get-Location).ProviderPath; "
+            f"Set-Content -LiteralPath {_powershell_quote(self._cwd_file)} -Value $__hermes_pwd -Encoding utf8; "
+            'Write-Output ""; '
+            f'Write-Output ("{self._cwd_marker}{{0}}{self._cwd_marker}" -f $__hermes_pwd)'
+        )
+        try:
+            proc = self._run_bash(bootstrap, login=True, timeout=self._snapshot_timeout)
+            result = self._wait_for_process(proc, timeout=self._snapshot_timeout)
+            self._snapshot_ready = True
+            self._update_cwd(result)
+        except Exception:
+            self._snapshot_ready = False
+
+    def _wrap_command(self, command: str, cwd: str) -> str:
+        """Build the platform-native wrapper script for a command."""
+        if not _IS_WINDOWS:
+            return super()._wrap_command(command, cwd)
+
+        escaped_command = command.replace("'", "''")
+        cwd_expr = _windows_cwd_expression(cwd)
+        parts = []
+        if self._snapshot_ready:
+            parts.append(f"$__hermes_snapshot_path = {_powershell_quote(self._snapshot_path)}")
+            parts.append(
+                "if (Test-Path $__hermes_snapshot_path) { "
+                "try { "
+                "$__hermes_saved = Get-Content $__hermes_snapshot_path -Raw | ConvertFrom-Json -AsHashtable; "
+                "$__hermes_keep = @{}; "
+                "foreach ($__hermes_entry in $__hermes_saved.GetEnumerator()) { "
+                "$__hermes_keep[$__hermes_entry.Key] = $true; "
+                "Set-Item -Path ('Env:' + $__hermes_entry.Key) -Value ([string]$__hermes_entry.Value) "
+                "} "
+                "Get-ChildItem Env: | ForEach-Object { "
+                "if (-not $__hermes_keep.ContainsKey($_.Name)) { "
+                "Remove-Item -Path ('Env:' + $_.Name) -ErrorAction SilentlyContinue "
+                "} "
+                "} "
+                "} catch {} "
+                "}"
+            )
+        parts.append(
+            f"try {{ Set-Location -LiteralPath {cwd_expr} }} catch {{ exit 126 }}"
+        )
+        parts.append(f"Invoke-Expression {_powershell_quote(escaped_command)}")
+        parts.append(
+            "if ($null -ne $global:LASTEXITCODE) { $__hermes_ec = [int]$global:LASTEXITCODE } "
+            "elseif ($?) { $__hermes_ec = 0 } "
+            "else { $__hermes_ec = 1 }"
+        )
+        if self._snapshot_ready:
+            parts.append(
+                "$__hermes_out = @{}; "
+                "Get-ChildItem Env: | ForEach-Object { $__hermes_out[$_.Name] = $_.Value }; "
+                f"$__hermes_out | ConvertTo-Json -Compress | Set-Content -LiteralPath {_powershell_quote(self._snapshot_path)} -Encoding utf8"
+            )
+        parts.append("$__hermes_pwd = (Get-Location).ProviderPath")
+        parts.append(
+            f"Set-Content -LiteralPath {_powershell_quote(self._cwd_file)} -Value $__hermes_pwd -Encoding utf8"
+        )
+        parts.append('Write-Output ""')
+        parts.append(
+            f'Write-Output ("{self._cwd_marker}{{0}}{self._cwd_marker}" -f $__hermes_pwd)'
+        )
+        parts.append("exit $__hermes_ec")
+        return "\n".join(parts)
+
     def _run_bash(self, cmd_string: str, *, login: bool = False,
                   timeout: int = 120,
                   stdin_data: str | None = None) -> subprocess.Popen:
-        bash = _find_bash()
-        args = [bash, "-l", "-c", cmd_string] if login else [bash, "-c", cmd_string]
+        shell = _find_local_shell()
+        args = _build_shell_args(shell, cmd_string, login=login, interactive=False)
         run_env = _make_run_env(self.env)
 
         proc = subprocess.Popen(
@@ -279,7 +416,11 @@ class LocalEnvironment(BaseEnvironment):
         """Kill the entire process group (all children)."""
         try:
             if _IS_WINDOWS:
-                proc.terminate()
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=5,
+                )
             else:
                 pgid = os.getpgid(proc.pid)
                 os.killpg(pgid, signal.SIGTERM)

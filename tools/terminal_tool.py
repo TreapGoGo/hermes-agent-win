@@ -513,7 +513,12 @@ from tools.managed_tool_gateway import is_managed_tool_gateway_ready
 
 
 # Tool description for LLM
-TERMINAL_TOOL_DESCRIPTION = """Execute shell commands on a Linux environment. Filesystem usually persists between calls.
+_LOCAL_SHELL_LABEL = (
+    "a Windows PowerShell environment"
+    if platform.system() == "Windows"
+    else "a Linux environment"
+)
+TERMINAL_TOOL_DESCRIPTION = f"""Execute shell commands on {_LOCAL_SHELL_LABEL}. Filesystem usually persists between calls.
 
 Do NOT use cat/head/tail to read files — use read_file instead.
 Do NOT use grep/rg/find to search — use search_files instead.

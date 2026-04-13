@@ -72,38 +72,6 @@ function Write-Err {
     Write-Host "✗ $Message" -ForegroundColor Red
 }
 
-function Resolve-GitBashPath {
-    $candidates = @()
-
-    if ($env:HERMES_GIT_BASH_PATH) {
-        $candidates += $env:HERMES_GIT_BASH_PATH
-    }
-
-    try {
-        $bashCmd = Get-Command bash.exe -ErrorAction SilentlyContinue
-        if ($bashCmd -and $bashCmd.Source) {
-            $candidates += $bashCmd.Source
-        }
-    } catch { }
-
-    $candidates += @(
-        "$env:ProgramFiles\Git\bin\bash.exe",
-        "$env:ProgramFiles\Git\usr\bin\bash.exe",
-        "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
-        "${env:ProgramFiles(x86)}\Git\usr\bin\bash.exe",
-        "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe",
-        "$env:LOCALAPPDATA\Programs\Git\usr\bin\bash.exe"
-    )
-
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path $candidate)) {
-            return $candidate
-        }
-    }
-
-    return $null
-}
-
 function Resolve-HermesCommand {
     if (-not $NoVenv) {
         $venvHermes = "$InstallDir\venv\Scripts\hermes.exe"
@@ -318,20 +286,23 @@ function Test-Git {
     return $false
 }
 
-function Configure-GitBash {
-    Write-Info "Checking Git Bash..."
+function Test-WindowsShell {
+    Write-Info "Checking PowerShell..."
 
-    $bashPath = Resolve-GitBashPath
-    if ($bashPath) {
-        [Environment]::SetEnvironmentVariable("HERMES_GIT_BASH_PATH", $bashPath, "User")
-        $env:HERMES_GIT_BASH_PATH = $bashPath
-        Write-Success "Git Bash ready ($bashPath)"
+    $shellCmd = Get-Command powershell -ErrorAction SilentlyContinue
+    if (-not $shellCmd) {
+        $shellCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    }
+
+    if ($shellCmd -and $shellCmd.Source) {
+        [Environment]::SetEnvironmentVariable("HERMES_WINDOWS_SHELL", $shellCmd.Source, "User")
+        $env:HERMES_WINDOWS_SHELL = $shellCmd.Source
+        Write-Success "PowerShell ready ($($shellCmd.Source))"
         return $true
     }
 
-    Write-Warn "Git was found, but Git Bash was not detected automatically"
-    Write-Info "Hermes terminal tools on Windows use Git Bash internally"
-    Write-Info "If commands fail later, reinstall Git for Windows or set HERMES_GIT_BASH_PATH"
+    Write-Err "PowerShell not found"
+    Write-Info "Install PowerShell 7 with: winget install --id Microsoft.PowerShell"
     return $false
 }
 
@@ -1026,7 +997,7 @@ function Main {
     if (-not (Install-Uv)) { throw "uv installation failed — cannot continue" }
     if (-not (Test-Python)) { throw "Python $PythonVersion not available — cannot continue" }
     if (-not (Test-Git)) { throw "Git not found — install from https://git-scm.com/download/win" }
-    Configure-GitBash | Out-Null
+    if (-not (Test-WindowsShell)) { throw "PowerShell not found — cannot continue" }
     Test-Node              # Auto-installs if missing
     Install-SystemPackages  # ripgrep + ffmpeg in one step
     

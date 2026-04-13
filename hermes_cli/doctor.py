@@ -82,12 +82,12 @@ def _system_package_install_cmd(pkg: str) -> str:
     return f"sudo apt install {pkg}"
 
 
-def _windows_git_bash_status() -> tuple[bool, str]:
-    """Return whether Git Bash is available and a user-facing detail string."""
+def _windows_local_shell_status() -> tuple[bool, str]:
+    """Return whether the native Windows terminal shell is available."""
     try:
-        from tools.environments.local import _find_bash
+        from tools.environments.local import _find_shell
 
-        path = _find_bash()
+        path = _find_shell()
         return True, path
     except Exception as exc:
         return False, str(exc)
@@ -565,25 +565,25 @@ def run_doctor(args):
     # Git
     if shutil.which("git"):
         if _is_windows():
-            check_ok("git", "(required for local terminal backend on Windows Preview)")
+            check_ok("git", "(required for clone/update workflows on Windows)")
         else:
             check_ok("git")
     else:
         if _is_windows():
-            check_fail("git not found", "(required for local terminal backend on Windows Preview)")
+            check_fail("git not found", "(required for clone/update workflows on Windows)")
             check_info(f"Install Git for Windows: {_system_package_install_cmd('git')}")
             issues.append("Install Git for Windows")
         else:
             check_warn("git not found", "(optional)")
 
     if _is_windows():
-        has_git_bash, git_bash_detail = _windows_git_bash_status()
-        if has_git_bash:
-            check_ok("Git Bash", f"({git_bash_detail})")
+        has_local_shell, local_shell_detail = _windows_local_shell_status()
+        if has_local_shell:
+            check_ok("Terminal shell", f"({os.path.basename(local_shell_detail)})")
         else:
-            check_fail("Git Bash not found", "(required for local terminal backend on Windows Preview)")
-            check_info("Install Git for Windows to add bash.exe, or set HERMES_GIT_BASH_PATH explicitly")
-            issues.append("Install Git for Windows (includes Git Bash)")
+            check_fail("Terminal shell not found", "(Hermes needs PowerShell on Windows)")
+            check_info("Install Windows PowerShell / PowerShell 7, or set HERMES_WINDOWS_SHELL explicitly")
+            issues.append("Install PowerShell on Windows")
     
     # ripgrep (optional, for faster file search)
     if shutil.which("rg"):

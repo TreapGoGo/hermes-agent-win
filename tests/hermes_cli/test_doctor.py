@@ -305,7 +305,7 @@ def test_run_doctor_termux_does_not_mark_browser_available_without_agent_browser
     assert "npm install -g agent-browser && agent-browser install" in out
 
 
-def test_run_doctor_windows_reports_git_bash_and_install_hints(monkeypatch, tmp_path):
+def test_run_doctor_windows_reports_native_shell_and_install_hints(monkeypatch, tmp_path):
     helper = TestDoctorMemoryProviderSection()
 
     monkeypatch.setattr(doctor_mod.sys, "platform", "win32")
@@ -322,10 +322,10 @@ def test_run_doctor_windows_reports_git_bash_and_install_hints(monkeypatch, tmp_
     monkeypatch.setattr(doctor_mod.shutil, "which", fake_which)
     monkeypatch.setattr(
         doctor_mod,
-        "_windows_git_bash_status",
+        "_windows_local_shell_status",
         lambda: (
             False,
-            "Git Bash not found. Hermes Agent requires Git for Windows on Windows.",
+            "PowerShell not found. Hermes Agent requires PowerShell on Windows.",
         ),
     )
 
@@ -335,8 +335,8 @@ def test_run_doctor_windows_reports_git_bash_and_install_hints(monkeypatch, tmp_
     assert "winget" in out
     assert "git not found" in out
     assert "Install Git for Windows: winget install --id Git.Git" in out
-    assert "Git Bash not found" in out
-    assert "HERMES_GIT_BASH_PATH" in out
+    assert "Terminal shell not found" in out
+    assert "HERMES_WINDOWS_SHELL" in out
     assert "Install for faster search: winget install --id BurntSushi.ripgrep.MSVC" in out
     assert "Install for audio workflows: winget install --id Gyan.FFmpeg" in out
     assert "Install Node.js on Windows with: winget install --id OpenJS.NodeJS.LTS" in out
